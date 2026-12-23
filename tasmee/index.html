@@ -33,6 +33,7 @@
   .w.correct { color: var(--ok); }
   .w.harakat { color: var(--ok); text-decoration: underline dotted var(--soft); text-underline-offset: .3em; }
   .w.wrong { color: var(--bad); background: var(--bad-bg); }
+  .w.fixed small { color: var(--ok); }
   .w small { font: .7rem system-ui; margin-inline-start: .25rem; }
   .row { display: flex; gap: .6rem; margin-top: 1rem; }
   footer { margin-top: 2rem; font-size: .8rem; color: var(--muted); }
@@ -42,7 +43,7 @@
 <body>
 <main>
   <h1>تجربة سماع Tasmee</h1>
-  <p class="note">ده المحرك زي ما هو، بيسمعك على موبايلك ومفيش صوت بيطلع منه. العلامات ممكن تتغيّر وانت بتعيد، ومفيش «قف» هنا، وآخر كلمة في الآية هي أضعف نقطة عنده. الأحمر غلط، والخط المنقّط تحت الكلمة ملاحظة تشكيل بس.</p>
+  <p class="note">ده المحرك زي ما هو، بيسمعك على موبايلك ومفيش صوت بيطلع منه. لو رجعت لآية أو أول آية عشان تفتكر، بيرجع معاك، والكلمة اللي صحّحتها بتتعلّم «صحّحتها»، ومفيش «قف» هنا، وآخر كلمة في الآية هي أضعف نقطة عنده. الأحمر غلط، والخط المنقّط تحت الكلمة ملاحظة تشكيل بس.</p>
 
   <form id="form">
     <label>السورة <select id="sura"></select></label>
@@ -106,9 +107,9 @@ function render(ayahs) {
     row.className = "ayah";
     for (const w of y.words) {
       const s = document.createElement("span");
-      s.className = "w " + w.status;
+      s.className = "w " + w.status + (w.corrected ? " fixed" : "");
       s.textContent = w.expected;
-      const note = w.status === "wrong" ? (w.heard || "—") : w.status === "harakat" ? REASONS[w.reason] ?? "" : "";
+      const note = w.status === "wrong" ? (w.heard || "—") : w.status === "harakat" ? REASONS[w.reason] ?? "" : w.corrected ? "صحّحتها" : "";
       if (note) s.appendChild(Object.assign(document.createElement("small"), { textContent: note }));
       row.append(s, " ");
     }
@@ -116,7 +117,7 @@ function render(ayahs) {
     return row;
   }));
   const t = ((performance.now() - startedAt) / 1000).toFixed(1);
-  record.push(`${t}s ` + ayahs.map((y) => `${y.number}: ` + y.words.map((w) => w.status === "wrong" ? `[${w.heard || "-"}≠${w.expected}]` : w.status === "harakat" ? `(${w.expected}:${w.reason})` : w.status === "correct" ? w.expected : "").filter(Boolean).join(" ")).filter((l) => !/: $/.test(l)).join(" / "));
+  record.push(`${t}s ` + ayahs.map((y) => `${y.number}: ` + y.words.map((w) => w.status === "wrong" ? `[${w.heard || "-"}≠${w.expected}]` : w.status === "harakat" ? `(${w.expected}:${w.reason})` : w.status === "correct" ? w.expected + (w.corrected ? "*" : "") : "").filter(Boolean).join(" ")).filter((l) => !/: $/.test(l)).join(" / "));
   if (record.length > 400) record.shift();
 }
 
@@ -127,7 +128,7 @@ async function begin(file) {
   const sura = +$("sura").value, first = +$("first").value || 1, last = +$("last").value || 0;
   record = [`Tasmee demo, ${new Date().toISOString()}, sura ${sura} ${first}-${last || "end"}, ${navigator.userAgent}`]; sent = []; lag = 0; maxLag = 0;
   checker = await LiveChecker.create({
-    sura, first, last,
+    sura, first, last, follow: true,
     files: { wasm: new URL("tasmee.wasm", location.href).href, wasmNoSimd: new URL("tasmee-nosimd.wasm", location.href).href, model: model.slice(0), spans: new URL("word_spans.json", location.href).href },
     onProgress: render,
     onLevel: (level, speech) => {

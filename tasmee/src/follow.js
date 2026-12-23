@@ -1,0 +1,231 @@
+// Follows the reciter back (added for this app; not part of the Tasmee engine). Tasmee's checker reads going back
+// to an earlier place mid-passage as going on, and marks the next words wrong while the words it hears are the
+// earlier ones. This wraps a checker with the same interface: when the words heard in place of a run of fresh
+// wrong words are the passage's own earlier words, it starts a new checker at that ayah and gives it the last few
+// seconds of audio again. A word marked wrong and later heard right stays right (corrected), so a repeat clears it.
+const RATE = 16000
+const KEEP = 12 * RATE // audio kept for a restart or a trial
+const REPLAY = 6 * RATE // how much of it a new checker hears again
+const FRESH = 3 * RATE // only wrong marks this recent can be a going back
+const MIN_MATCH = 7 // letters of earlier text that must be heard in the run (about two words)
+const UNSURE = 3 * RATE // after the checker's place moved back, fresh wrong marks wait this long before they show
+const STUCK = 2.5 * RATE // he speaks but the checker's place hasn't moved this long: it may be ignoring a repeat
+
+// Letters only: no harakat, no spaces, one form of alef/ya/ta marbuta, so the heard and the expected compare.
+const skel = (s) => s.normalize('NFC').replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640\s]/g, '').replace(/[أإآٱءؤئ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+
+// Longest prefix of text (at least MIN_MATCH long) found anywhere in heard; 0 if none.
+function prefixIn(heard, text) {
+  let lo = 0
+  for (let L = MIN_MATCH; L <= text.length; L++) { if (heard.includes(text.slice(0, L))) lo = L; else break }
+  return lo
+}
+
+// The first 4+ letters of text found in heard.
+const prefixIn4 = (heard, text) => text.length >= 4 && heard.includes(text.slice(0, 4))
+
+export class Follower {
+  constructor(tasmee, sura, first = 1, last = 0) {
+    Object.assign(this, { tasmee, sura, first, last })
+    this.c = tasmee.checker(sura, first, last)
+    this.from = first
+    this.frozen = new Map() // ayah number -> words, for ayat before this.from
+    this.ring = new Float32Array(KEEP); this.fill = 0
+    this.fed = 0 // samples fed in all
+    this.wrongAt = {} // word key -> sample count when it turned wrong
+    this.fixed = new Set() // word keys marked wrong and later heard right
+    this.wasWrong = new Set()
+    this.prev = new Map() // every ayah's words as they stood at the last restart
+    this.restarts = 0
+    this.cursor = -1; this.backAt = -Infinity // where the checker is, and when its place last moved back
+    this.skipBefore = null // after a restart found mid-ayah: words before it there were not said again
+    this.view = null
+    this.spokeAt = this.movedAt = this.quietFrom = -Infinity
+    this.slips = new Map() // word key -> what was heard: marked wrong before he went back, so a real slip
+    this.hist = [] // [samples fed, checker place] as it moved
+    this.starts = [] // where he may have gone back from: after a pause, or where wrong marks began; each tried twice
+  }
+
+  get done() { return this.c.done }
+  get error() { return this.c.error }
+  get level() { return this.c.level }
+  get currentAyah() { const n = this.c.ayahs[this.c.currentAyah]?.number; return Math.max(0, this.ayahs.findIndex((y) => y.number === n)) }
+
+  feed(audio) {
+    const x = audio instanceof Float32Array ? audio : Float32Array.from(audio, (v) => (audio instanceof Int16Array ? v / 32768 : v))
+    this._keep(x)
+    this.fed += x.length
+    const was = this.fed - x.length - this.backAt < UNSURE
+    let changed = this.c.feed(x)
+    if (changed) {
+      this.view = null
+      const cur = this._cursor()
+      if (cur >= 0 && cur < this.cursor) this.backAt = this.fed
+      if (cur >= 0 && cur !== this.cursor) { this.movedAt = this.fed; this.hist.push([this.fed, cur]); if (this.hist.length > 200) this.hist.shift() }
+      if (cur >= 0) this.cursor = cur
+      this._look()
+    }
+    if (this.c.level?.speech) {
+      if (this.fed - this.spokeAt >= 0.4 * RATE) this._start(this.onset = this.fed - x.length - 0.3 * RATE) // speech after a pause
+      this.spokeAt = this.fed
+    }
+    if (this._probeAll()) changed = true
+    if (was && this.fed - this.backAt >= UNSURE) { this.view = null; changed = true } // held marks show now
+    return changed
+  }
+
+  end() { const ch = this.c.end(); this.backAt = -Infinity; this.view = null; return ch }
+
+  _cursor() {
+    let k = 0
+    for (const y of this.c.ayahs) for (const w of y.words) { if (w.status === 'current') return y.number * 1000 + w.index; k++ }
+    return -1
+  }
+  hear(p, final = true) { const ch = this.c.hear(p, final); this.view = null; return ch }
+  free() { this.c.free() }
+
+  // The session: earlier ayat as they stood when he went back, then the current checker's, with corrections kept.
+  get ayahs() {
+    if (this.view) return this.view
+    const now = this.c.ayahs, out = []
+    for (const [n, words] of [...this.frozen].sort((a, b) => a[0] - b[0])) out.push({ number: n, complete: true, words })
+    for (const y of now) {
+      const before = this.prev.get(y.number)
+      const words = y.words.map((w, k) => {
+        if (w.excluded && before) return before[k]
+        const sb = this.skipBefore
+        if (sb && y.number === sb.n && k < sb.j && before && (w.status === 'wrong' || w.status === 'pending')) return before[k] // said before the replay
+        const key = `${y.number}:${w.index}`
+        // his place just moved back: a fresh wrong mark may be the going back, so it waits a moment
+        if (w.status === 'wrong' && w.heard && !this.fixed.has(key) && this.fed - (this.restartAt ?? -Infinity) > RATE && !this.replayWrong?.has(key)) (this.saidWrong ??= {})[key] ??= [this.fed, w.heard] // not from a replay
+        if (w.status !== 'wrong') this.replayWrong?.delete(key)
+        if (w.status === 'wrong' && !this.fixed.has(key) && ((this.fed - this.backAt < UNSURE && (this.wrongAt[key] ?? this.fed) >= this.backAt - RATE) || this.maybe?.has(key))) { this.wrongAt[key] ??= this.fed; this.wasWrong.add(key); return { ...w, status: 'current', heard: '' } }
+        if (w.status === 'wrong') { this.wrongAt[key] ??= this.fed; this.wasWrong.add(key); if (this.fixed.has(key)) return { ...w, status: 'correct', heard: '', corrected: true, slip: this.slips.get(key) } }
+        else if (w.status === 'correct' && this.wasWrong.has(key)) {
+          // marked wrong, with something heard, before his last pause, and heard right after it: he fixed a real slip
+          const sw = this.saidWrong?.[key]
+          if (sw && sw[0] < (this.onset ?? -Infinity) - 0.2 * RATE) this.slips.set(key, sw[1])
+          this.fixed.add(key); delete this.wrongAt[key]
+        }
+        else if (w.status !== 'harakat') delete this.wrongAt[key]
+        return this.fixed.has(key) ? { ...w, status: w.status === 'harakat' ? 'harakat' : 'correct', corrected: true, slip: this.slips.get(key) } : w
+      })
+      if (!this.frozen.has(y.number) || y.number >= this.from) out.push({ ...y, words })
+    }
+    return (this.view = out.filter((y, i, a) => a.findIndex((z) => z.number === y.number) === i).sort((a, b) => a.number - b.number))
+  }
+
+  _keep(x) {
+    if (x.length >= KEEP) { this.ring.set(x.subarray(x.length - KEEP)); this.fill = KEEP; return }
+    const keep = Math.min(this.fill, KEEP - x.length)
+    this.ring.copyWithin(0, this.fill - keep, this.fill)
+    this.ring.set(x, keep)
+    this.fill = keep + x.length
+  }
+
+  // A run of fresh wrong words whose heard letters are earlier words of the passage: he went back there.
+  _look() {
+    this.maybe = new Set()
+    const ay = this.ayahs // what is shown (earlier ayat included); the run itself is read from the checker as it is
+    let run = []
+    for (const y of this.c.ayahs) for (const w of y.words) {
+      const key = `${y.number}:${w.index}`
+      if (w.status === 'wrong' && !this.fixed.has(key) && this.fed - (this.wrongAt[key] ?? this.fed) <= FRESH) run.push({ y, w }) // the fresh ones, gaps allowed
+    }
+    if (!run.length) return
+    // The start of an earlier ayah heard in it, too short to be sure yet: hold the marks while more comes.
+    const h0 = skel(run.map((r) => r.w.heard).join(''))
+    if (h0.length >= 3) for (const y of ay) if (y.number <= run[0].y.number && y.number !== run[0].y.number + 1 && prefixIn4(h0, skel(y.words.slice(0, 3).map((v) => v.expected).join('')))) for (const r of run) this.maybe.add(`${r.y.number}:${r.w.index}`)
+    const heard = skel(run.map((r) => r.w.heard).join(''))
+    if (heard.length < MIN_MATCH) return
+    const at = run[0].y.number, ati = run[0].w.index
+    let best = null
+    for (const y of ay) {
+      if (y.number > at) break
+      y.words.forEach((w, j) => {
+        if (y.number === at && j >= ati) return
+        const text = skel(y.words.slice(j, j + 8).map((v) => v.expected).join('') + (y.number < at ? '' : ''))
+        const L = prefixIn(heard, text)
+        if (L && (!best || L >= best.L)) best = { n: y.number, j, L }
+      })
+    }
+    if (!best) return
+    this._found = best
+    // Not a going back if what was expected right there is as close to what was heard (a real slip on similar words).
+    const expected = skel(run.map((r) => r.w.expected).join(''))
+    if (prefixIn(heard, expected) >= best.L) return
+    this._restart(best.n, REPLAY, Math.min(...run.map((r) => this.wrongAt[`${r.y.number}:${r.w.index}`] ?? this.fed)))
+  }
+
+  // He went back and the checker didn't follow (it ignores a repeat, or marks the words after it wrong): a trial
+  // checker at an ayah start hears the last seconds; if it hears that start said right, with nothing wrong, follow.
+  _start(at) { this.starts.push({ at, tries: 0 }); if (this.starts.length > 3) this.starts.shift() }
+
+  _probeAll() {
+    if (this.fed - this.spokeAt > RATE / 2) return false
+    const fresh = [], old = []
+    for (const y of this.c.ayahs) for (const w of y.words) {
+      if (w.status !== 'wrong' || this.fixed.has(`${y.number}:${w.index}`)) continue
+      ;(this.fed - (this.wrongAt[`${y.number}:${w.index}`] ?? this.fed) <= FRESH ? fresh : old).push(y.number)
+    }
+    for (const y of this.ayahs) if (y.number < this.from && y.words.some((w) => w.status === 'wrong')) old.push(y.number)
+    const cur = this.c.ayahs[this.c.currentAyah]?.number ?? this.from
+    const stuck = this.fed - this.movedAt >= STUCK && old.some((n) => n >= cur - 1)
+    if (fresh.length && !this.hadFresh) { // wrong marks began: he may have gone back just before them
+      const t0 = Math.min(...Object.values(this.wrongAt).filter((v) => this.fed - v <= FRESH))
+      this._start(t0 - 2 * RATE)
+    }
+    this.hadFresh = fresh.length > 0
+    if (!fresh.length && !stuck) return false
+    const lo = Math.max(this.first, cur - 1)
+    const cand = [...new Set([...old.filter((n) => n >= lo && n <= cur), cur, cur - 1])].filter((n) => n >= this.first && n <= cur).sort((a, b) => b - a)
+    for (const st of this.starts) {
+      if (st.tries >= 2 || this.fed - st.at < (st.tries ? 4.5 : 2.5) * RATE || this.fed - st.at > KEEP) continue
+      st.tries++
+      // only words he had already passed when this stretch began can be a going back
+      const was = this.hist.findLast(([t]) => t <= st.at)?.[1] ?? -1
+      for (const n of cand) {
+        const k = this._probe(n, this.fed - st.at)
+        if (k && was >= n * 1000 + k) { this._found = null; this.starts = []; this._restart(n, this.fed - st.at, st.at); return true }
+      }
+    }
+    return false
+  }
+
+  _probe(n, len) {
+    const c = this.tasmee.checker(this.sura, n, this.last), a = this.ring.slice(Math.max(0, this.fill - Math.round(len)), this.fill)
+    for (let i = 0; i < a.length; i += 1600) c.feed(a.subarray(i, i + 1600))
+    const y = c.ayahs.find((z) => z.number === n), ok = (w) => w && (w.status === 'correct' || w.status === 'harakat')
+    let k = 0
+    while (ok(y?.words[k])) k++
+    const res = k >= Math.min(3, y?.words.length ?? 3) && !c.ayahs.some((z) => z.words.some((w) => w.status === 'wrong'))
+    c.free()
+    return res ? k : 0 // how many words from the ayah's start it heard right
+  }
+
+  // back: when he went back. A word already marked wrong, with something heard in its place, before then is a slip.
+  _restart(n, len = REPLAY, back = this.fed - len) {
+    back = Math.max(back, this.onset ?? -Infinity) // the last pause before it: marks made before he spoke again stand
+    for (const y of this.c.ayahs) for (const w of y.words) {
+      const key = `${y.number}:${w.index}`
+      if (y.number >= n && w.status === 'wrong' && w.heard && (this.wrongAt[key] ?? Infinity) < back - 0.2 * RATE) this.slips.set(key, w.heard)
+      else if (y.number >= n && this.saidWrong?.[key] && this.saidWrong[key][0] >= Math.min(back, this.fed - len) - 0.2 * RATE) delete this.saidWrong[key] // the going back itself
+    }
+    this.restartAt = this.fed
+    this.prev = new Map(this.ayahs.map((y) => [y.number, y.words]))
+    for (const y of this.ayahs) if (y.number < n) this.frozen.set(y.number, y.words)
+    for (const k of [...this.frozen.keys()]) if (k >= n) this.frozen.delete(k)
+    for (const k of Object.keys(this.wrongAt)) if (+k.split(':')[0] >= n) delete this.wrongAt[k]
+    this.c.free()
+    this.c = this.tasmee.checker(this.sura, n, this.last)
+    this.from = n
+    this.skipBefore = this._found && this._found.n === n ? { n, j: this._found.j } : null
+    this.backAt = this.fed // what the new checker says first waits a moment too
+    this.restarts++
+    this.view = null
+    const replay = this.ring.slice(Math.max(0, this.fill - Math.round(len)), this.fill)
+    for (let i = 0; i < replay.length; i += 1600) this.c.feed(replay.subarray(i, i + 1600))
+    this.replayWrong = new Set()
+    for (const y of this.c.ayahs) for (const w of y.words) if (w.status === 'wrong') this.replayWrong.add(`${y.number}:${w.index}`)
+  }
+}

@@ -1,6 +1,7 @@
 // The engine in a worker: a page's main thread never waits for the model. live.js is the
 // other end; the messages are its private protocol.
 import { Tasmee } from "./tasmee.js";
+import { Follower } from "./follow.js"; // added: follows the reciter back to an earlier place
 
 let tasmee = null;
 const checkers = new Map();
@@ -20,7 +21,7 @@ async function handle(m) {
       postMessage({ type: "loaded", version: tasmee.version, kernels: tasmee.kernels });
       break;
     case "open": {
-      const c = tasmee.checker(m.sura, m.first, m.last);
+      const c = m.follow ? new Follower(tasmee, m.sura, m.first, m.last) : tasmee.checker(m.sura, m.first, m.last);
       checkers.set(m.id, c);
       state(m.id, c, true);
       break;
