@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light only">
+<title>تجربة سماع Tasmee</title>
+<style>
+  :root { --bg: #FBFAF4; --ink: #1d1b16; --muted: #6f6a5e; --line: #dcd6c8; --card: #fff; --ok: #1A6638; --bad: #a3261f; --bad-bg: #fbe1dd; --soft: #8a7a4a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, sans-serif; }
+  main { max-width: 40rem; margin: 0 auto; padding: 1rem 1rem 4rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
+  .note { color: var(--muted); font-size: .9rem; margin: 0 0 1rem; }
+  form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; padding: .8rem; background: var(--card); border: 1px solid var(--line); border-radius: .75rem; }
+  label { display: grid; gap: .15rem; font-size: .8rem; color: var(--muted); }
+  select, input, button { font: inherit; color: inherit; padding: .45rem .7rem; border-radius: .5rem; border: 1px solid var(--line); background: var(--bg); }
+  input[type=number] { width: 4.5rem; }
+  button.primary { background: var(--ok); border-color: var(--ok); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; }
+  #status { margin: .8rem 0 .3rem; min-height: 1.5em; color: var(--muted); }
+  #status.error { color: var(--bad); }
+  #meter { height: .35rem; border-radius: .2rem; background: var(--line); overflow: hidden; }
+  #meter i { display: block; height: 100%; width: 0; background: var(--muted); }
+  #meter.speech i { background: var(--ok); }
+  #speed { font-size: .85rem; color: var(--muted); margin-top: .3rem; }
+  #ayat { margin-top: 1rem; display: grid; gap: .6rem; }
+  .ayah { padding: .7rem .9rem; background: var(--card); border: 1px solid var(--line); border-radius: .75rem; font: 1.6rem/2.2 "Amiri", "Noto Naskh Arabic", serif; }
+  .ayah .n { font: .8rem system-ui; color: var(--muted); margin-inline-start: .4rem; }
+  .w { padding: 0 .2rem; border-radius: .3rem; }
+  .w.pending { color: var(--muted); }
+  .w.current { outline: 2px solid var(--line); }
+  .w.correct { color: var(--ok); }
+  .w.harakat { color: var(--ok); text-decoration: underline dotted var(--soft); text-underline-offset: .3em; }
+  .w.wrong { color: var(--bad); background: var(--bad-bg); }
+  .w small { font: .7rem system-ui; margin-inline-start: .25rem; }
+  .row { display: flex; gap: .6rem; margin-top: 1rem; }
+  footer { margin-top: 2rem; font-size: .8rem; color: var(--muted); }
+  a { color: var(--ok); }
+</style>
+</head>
+<body>
+<main>
+  <h1>تجربة سماع Tasmee</h1>
+  <p class="note">ده المحرك زي ما هو، بيسمعك على موبايلك ومفيش صوت بيطلع منه. العلامات ممكن تتغيّر وانت بتعيد، ومفيش «قف» هنا، وآخر كلمة في الآية هي أضعف نقطة عنده. الأحمر غلط، والخط المنقّط تحت الكلمة ملاحظة تشكيل بس.</p>
+
+  <form id="form">
+    <label>السورة <select id="sura"></select></label>
+    <label>من آية <input id="first" type="number" min="1" value="1" required></label>
+    <label>لحد آية <input id="last" type="number" min="1" value="5"></label>
+    <button id="start" class="primary" type="submit" disabled>ابدأ</button>
+    <button id="stop" type="button" disabled>خلصت</button>
+  </form>
+
+  <div id="status" role="status" aria-live="polite">بيجهّز…</div>
+  <div id="meter" aria-hidden="true"><i></i></div>
+  <div id="speed"></div>
+  <div id="ayat" aria-live="polite"></div>
+  <div class="row"><button id="copy" type="button" disabled>انسخ اللي اتسمع</button></div>
+  <details style="margin-top:1rem"><summary class="note">أو جرّب بملف صوت (WAV، 16 كيلوهرتز، قناة واحدة)</summary><input id="file" type="file" accept=".wav,audio/wav"></details>
+
+  <footer>
+    <span id="engine"></span>
+    المحرك: <a href="https://github.com/Golden-Quran/tasmee-engine">Tasmee Engine</a> من Golden Quran. الكود ملكية عامة (<a href="src/LICENSE">Unlicense</a>)،
+    والموديل مرخّص <a href="MODEL_LICENSE.md">CC BY-SA 4.0</a> (<a href="NOTICE">NOTICE</a>). نص القرآن في المحرك من Tanzil (CC BY 3.0).
+  </footer>
+</main>
+
+<script type="module">
+import { LiveChecker } from "./src/live.js";
+import { openMicrophone } from "./src/mic.js";
+import { decodeWav } from "./src/tasmee.js";
+
+const SURAS = [[67, "الملك", 30], [68, "القلم", 52], [69, "الحاقة", 52], [70, "المعارج", 44], [71, "نوح", 28], [72, "الجن", 28], [73, "المزمل", 20], [74, "المدثر", 56], [75, "القيامة", 40], [76, "الإنسان", 31], [77, "المرسلات", 50]];
+const REASONS = { vowel: "حركة", madd: "مد", ghunnah: "غنة", qalqalah: "قلقلة" };
+const $ = (id) => document.getElementById(id);
+const status = (t, err = false) => { $("status").textContent = t; $("status").classList.toggle("error", err); };
+$("sura").innerHTML = SURAS.map(([n, name]) => `<option value="${n}">${name}</option>`).join("");
+
+// The 25 MB model, downloaded once with progress and kept on the phone (the app uses the same copy).
+const MODEL = new URL("model.tsm", location.href).href;
+async function loadModel() {
+  const cache = await caches.open("tasmee-model-v1").catch(() => null);
+  const hit = await cache?.match(MODEL);
+  if (hit) return hit.arrayBuffer();
+  const res = await fetch(MODEL);
+  if (!res.ok) throw new Error(`التحميل وقف (${res.status}).`);
+  const total = +res.headers.get("content-length") || 24594952, reader = res.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    status(`بنزّل المحرك على موبايلك (مرة واحدة، 25 ميجا): ${Math.round(got / total * 100)}%`);
+  }
+  const buf = await new Blob(parts).arrayBuffer();
+  await cache?.put(MODEL, new Response(buf.slice(0))).catch(() => {});
+  return buf;
+}
+
+let model = null, checker = null, mic = null, sent = [], lag = 0, maxLag = 0, record = [], startedAt = 0;
+
+function render(ayahs) {
+  $("ayat").replaceChildren(...ayahs.map((y) => {
+    const row = document.createElement("div");
+    row.className = "ayah";
+    for (const w of y.words) {
+      const s = document.createElement("span");
+      s.className = "w " + w.status;
+      s.textContent = w.expected;
+      const note = w.status === "wrong" ? (w.heard || "—") : w.status === "harakat" ? REASONS[w.reason] ?? "" : "";
+      if (note) s.appendChild(Object.assign(document.createElement("small"), { textContent: note }));
+      row.append(s, " ");
+    }
+    row.appendChild(Object.assign(document.createElement("span"), { className: "n", textContent: y.number }));
+    return row;
+  }));
+  const t = ((performance.now() - startedAt) / 1000).toFixed(1);
+  record.push(`${t}s ` + ayahs.map((y) => `${y.number}: ` + y.words.map((w) => w.status === "wrong" ? `[${w.heard || "-"}≠${w.expected}]` : w.status === "harakat" ? `(${w.expected}:${w.reason})` : w.status === "correct" ? w.expected : "").filter(Boolean).join(" ")).filter((l) => !/: $/.test(l)).join(" / "));
+  if (record.length > 400) record.shift();
+}
+
+function running(on) { $("start").disabled = on; $("stop").disabled = !on; $("copy").disabled = !record.length; }
+
+async function begin(file) {
+  checker?.release(); mic?.close();
+  const sura = +$("sura").value, first = +$("first").value || 1, last = +$("last").value || 0;
+  record = [`Tasmee demo, ${new Date().toISOString()}, sura ${sura} ${first}-${last || "end"}, ${navigator.userAgent}`]; sent = []; lag = 0; maxLag = 0;
+  checker = await LiveChecker.create({
+    sura, first, last,
+    files: { wasm: new URL("tasmee.wasm", location.href).href, wasmNoSimd: new URL("tasmee-nosimd.wasm", location.href).href, model: model.slice(0), spans: new URL("word_spans.json", location.href).href },
+    onProgress: render,
+    onLevel: (level, speech) => {
+      $("meter").firstElementChild.style.width = Math.round(level * 100) + "%";
+      $("meter").classList.toggle("speech", speech);
+      const n = sent.shift() ?? 0; lag = Math.max(0, lag - n / 16000);
+      $("speed").textContent = lag < 1 ? `موبايلك ملاحق (متأخر ${lag.toFixed(1)} ثانية)` : `موبايلك مش ملاحق: متأخر ${lag.toFixed(1)} ثانية`;
+    },
+    onComplete: () => { stop(); status("خلص المقطع."); },
+    onError: (why) => { stop(); status({ "mic-silent": "المايك مش واصل منه صوت.", "engine-crashed": "المحرك وقف. اعمل تحديث للصفحة." }[why] ?? why, true); },
+  });
+  $("engine").textContent = `المحرك ${checker.engine.version} (${checker.engine.kernels}). `;
+  render(checker.ayahs);
+  startedAt = performance.now();
+  if (file) { // a recording in place of the microphone: the same engine, worker and checker
+    const x = decodeWav(await file.arrayBuffer());
+    status(`بيسمع الملف (${(x.length / 16000).toFixed(1)} ثانية)…`);
+    for (let i = 0; i < x.length; i += 1600) { const s = x.slice(i, i + 1600); sent.push(s.length); lag += s.length / 16000; checker.feed(s); }
+    await checker.end(); render(checker.ayahs); running(false);
+    return status("خلص الملف.");
+  }
+  mic = await openMicrophone((s) => { sent.push(s.length); lag += s.length / 16000; maxLag = Math.max(maxLag, lag); checker.feed(s); }, { worklet: new URL("src/mic-worklet.js", location.href).href });
+  status("سامعك… اقرأ.");
+}
+
+function stop() {
+  mic?.close(); mic = null;
+  if (checker) { checker.end().then(render).catch(() => {}); }
+  record.push(`max lag ${maxLag.toFixed(1)}s`);
+  running(false);
+}
+
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault(); running(true);
+  try { status("بيفتح المايك…"); await begin(); } catch (err) { running(false); status(`مقدرش يبدأ: ${err.message}`, true); }
+});
+$("file").addEventListener("change", async () => {
+  const f = $("file").files[0]; if (!f || !model) return
+  running(true)
+  try { await begin(f) } catch (err) { running(false); status(`الملف مش شغال: ${err.message}`, true) }
+});
+$("stop").addEventListener("click", () => { stop(); status("وقفت."); });
+$("copy").addEventListener("click", async () => {
+  const text = record.join("\n");
+  try { await navigator.clipboard.writeText(text); status("اتنسخ. ابعته في المحادثة."); } catch { status("مقدرش أنسخ؛ علّم النص تحت وانسخه."); $("ayat").insertAdjacentHTML("afterend", `<pre style="white-space:pre-wrap;font-size:.75rem">${text.replace(/</g, "&lt;")}</pre>`); }
+});
+
+loadModel().then((m) => { model = m; status("جاهز. اختار المقطع ودوس ابدأ."); $("start").disabled = false; },
+  (e) => status(`المحرك منزلش: ${e.message} جرّب تاني بعد شوية.`, true));
+window.tasmeeDemo = { get checker() { return checker; }, get record() { return record; } };
+</script>
+</body>
+</html>

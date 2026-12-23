@@ -1,7 +1,7 @@
 // Opens offline: the page comes from the network when there is one, else from the cache; other files come from
 // the cache first. Only this app's own files are cached (never Google or Anthropic calls).
 // A new version is picked up on the next open, with no reinstall; a page already open keeps running as it is.
-const CACHE = 'tasmee-v2'
+const CACHE = 'tasmee-v3'
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -22,13 +22,14 @@ self.addEventListener('install', (e) => {
 })
 
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
-  for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k)
+  for (const k of await caches.keys()) if (k !== CACHE && !k.startsWith('tasmee-model')) await caches.delete(k) // the model is kept
   await self.clients.claim()
 })()))
 
 self.addEventListener('fetch', (e) => {
   const req = e.request
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return
+  if (new URL(req.url).pathname.includes('/tasmee/')) return // the listening engine and its demo page: never this cache
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req, { cache: 'no-cache' }).then((res) => { // past GitHub Pages' 10-minute cache
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./', copy)) }

@@ -1,0 +1,57 @@
+// The engine in a worker: a page's main thread never waits for the model. live.js is the
+// other end; the messages are its private protocol.
+import { Tasmee } from "./tasmee.js";
+
+let tasmee = null;
+const checkers = new Map();
+
+function state(id, c, changed) {
+  const { level, speech } = c.level;
+  postMessage({
+    type: "state", id, changed, ayahs: changed ? c.ayahs : undefined, currentAyah: c.currentAyah,
+    done: c.done, error: c.error, level, speech,
+  });
+}
+
+async function handle(m) {
+  switch (m.type) {
+    case "load":
+      tasmee = await Tasmee.load(m.options);
+      postMessage({ type: "loaded", version: tasmee.version, kernels: tasmee.kernels });
+      break;
+    case "open": {
+      const c = tasmee.checker(m.sura, m.first, m.last);
+      checkers.set(m.id, c);
+      state(m.id, c, true);
+      break;
+    }
+    case "feed": {
+      const c = checkers.get(m.id);
+      if (c) state(m.id, c, c.feed(m.samples));
+      break;
+    }
+    case "end": {
+      const c = checkers.get(m.id);
+      if (c) state(m.id, c, c.end());
+      postMessage({ type: "ended", id: m.id });
+      break;
+    }
+    case "hear": {
+      const c = checkers.get(m.id);
+      if (c) state(m.id, c, c.hear(m.phonemes, m.final));
+      break;
+    }
+    case "close":
+      checkers.get(m.id)?.free();
+      checkers.delete(m.id);
+      break;
+  }
+}
+
+// One at a time, in the order they came: "load" waits for the network and the rest must not overtake it.
+let queue = Promise.resolve();
+self.onmessage = ({ data }) => {
+  queue = queue.then(() => handle(data)).catch((e) => {
+    postMessage({ type: "failed", id: data.id, during: data.type, message: String(e?.message ?? e) });
+  });
+};

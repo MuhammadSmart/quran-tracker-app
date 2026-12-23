@@ -1,0 +1,39 @@
+Tasmee Engine
+Copyright 2026 Golden Quran
+
+The source code is released into the public domain under the Unlicense (LICENSE).
+The model weights (Sources/TasmeeEngine/Model/tasmee/model.tsm, and the same weights as ONNX
+in model/model.int8.onnx) are licensed under Creative Commons Attribution-ShareAlike 4.0
+International (MODEL_LICENSE.md).
+
+This product includes or was built with:
+
+- sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx) and kaldi-native-fbank
+  (https://github.com/csukuangfj/kaldi-native-fbank), Apache License 2.0. Nothing of either
+  ships since 0.2; the C engine's feature extraction, chunking and greedy search were written
+  to behave as theirs do, and are checked against them (tools/compare_engines.py).
+- ONNX Runtime (https://github.com/microsoft/onnxruntime), MIT License: the model was exported
+  to and quantized in its format, and the C runtime is checked against it. Nothing of it ships.
+- Cephes Mathematical Library by Stephen L. Moshier (https://www.netlib.org/cephes/): the
+  polynomials of exp, log and tanh in c/src/tsm_math.h.
+- icefall (https://github.com/k2-fsa/icefall), Apache License 2.0: the model was trained with
+  its streaming zipformer recipe.
+- The Quran text of the Tanzil Project (https://tanzil.net), Creative Commons Attribution 3.0:
+  "Tanzil Quran Text (Uthmani, Version 1.1), Copyright (C) 2007-2026 Tanzil Project, License: Creative Commons
+  Attribution 3.0". The phoneme and word-span tables are derived from it; the text itself is
+  not redistributed (tools/get_text.sh fetches it).
+
+Training data of the model:
+
+- EveryAyah recitations as published by Tarteel AI (https://huggingface.co/datasets/tarteel-ai/everyayah),
+  Creative Commons Attribution 4.0.
+- Recordings by users of Tarteel (tarteel.io), as published at
+  https://huggingface.co/datasets/ashraf-ali/quran-data (dataset card: CC0-1.0; loading script:
+  CC BY-SA 4.0). The weights are released under CC BY-SA 4.0 to honour the stricter of the two.
+
+Fitted on, for the ghunnah and qalqalah verdicts (c/src/tsm_nasal.h, c/src/tsm_qalqalah.h; the
+model itself was not trained on them):
+
+- obadx/qdat (MIT) and obadx/qdat_bench (Apache-2.0).
+- Maghraby et al., Surah Al-Ikhlas error detection dataset, Mendeley Data 2024, Creative
+  Commons Attribution 4.0.
