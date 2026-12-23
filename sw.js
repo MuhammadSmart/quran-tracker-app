@@ -1,6 +1,7 @@
-// Opens offline: the page comes from the network when there is one, else from the cache; files with a hash in
-// their name come from the cache first. Only this app's own files are cached (never Google or Anthropic calls).
-const CACHE = 'tasmee-v1'
+// Opens offline: the page comes from the network when there is one, else from the cache; other files come from
+// the cache first. Only this app's own files are cached (never Google or Anthropic calls).
+// A new version is picked up on the next open, with no reinstall; a page already open keeps running as it is.
+const CACHE = 'tasmee-v2'
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -8,14 +9,22 @@ self.addEventListener('install', (e) => {
     const res = await fetch('./', { cache: 'no-cache' })
     const html = await res.clone().text()
     await cache.put('./', res)
-    // The page's own scripts and styles, so the first visit is enough to open offline later.
-    const urls = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !/^(https?:|data:)/.test(u))
-    await cache.addAll([...new Set(urls)])
+    // The page's scripts and styles, the fonts and pictures they name, and the Quran index loaded later.
+    const urls = new Set([...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !/^(https?:|data:)/.test(u)))
+    for (const u of [...urls].filter((u) => /\.(css|js)$/.test(u))) {
+      const base = new URL(u, location.href), text = await (await fetch(base)).text()
+      for (const m of text.matchAll(/url\(([^)'"]+)\)/g)) urls.add(new URL(m[1], base).href)
+      for (const m of text.matchAll(/quran-index-[\w-]+\.js/g)) urls.add(new URL(m[0], base).href)
+    }
+    await cache.addAll([...urls])
     self.skipWaiting()
   })())
 })
 
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
+self.addEventListener('activate', (e) => e.waitUntil((async () => {
+  for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k)
+  await self.clients.claim()
+})()))
 
 self.addEventListener('fetch', (e) => {
   const req = e.request
