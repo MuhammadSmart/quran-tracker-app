@@ -25,8 +25,11 @@ function prefixIn(heard, text) {
 const prefixIn4 = (heard, text) => text.length >= 4 && heard.includes(text.slice(0, 4))
 
 export class Follower {
-  constructor(tasmee, sura, first = 1, last = 0) {
-    Object.assign(this, { tasmee, sura, first, last })
+  static hold = { unsure: true, maybe: true } // fresh wrong marks wait while he may be going back
+  // hold: whether fresh wrong marks wait while he may be going back. The app turns both off, so «قف» on a real
+  // slip is as quick as before (Juz 29 test); the test page, with no «قف», keeps them to show fewer passing marks.
+  constructor(tasmee, sura, first = 1, last = 0, hold = Follower.hold) {
+    Object.assign(this, { tasmee, sura, first, last, hold })
     this.c = tasmee.checker(sura, first, last)
     this.from = first
     this.frozen = new Map() // ayah number -> words, for ayat before this.from
@@ -99,7 +102,7 @@ export class Follower {
         // his place just moved back: a fresh wrong mark may be the going back, so it waits a moment
         if (w.status === 'wrong' && w.heard && !this.fixed.has(key) && this.fed - (this.restartAt ?? -Infinity) > RATE && !this.replayWrong?.has(key)) (this.saidWrong ??= {})[key] ??= [this.fed, w.heard] // not from a replay
         if (w.status !== 'wrong') this.replayWrong?.delete(key)
-        if (w.status === 'wrong' && !this.fixed.has(key) && ((this.fed - this.backAt < UNSURE && (this.wrongAt[key] ?? this.fed) >= this.backAt - RATE) || this.maybe?.has(key))) { this.wrongAt[key] ??= this.fed; this.wasWrong.add(key); return { ...w, status: 'current', heard: '' } }
+        if (w.status === 'wrong' && !this.fixed.has(key) && ((this.hold.unsure && this.fed - this.backAt < UNSURE && (this.wrongAt[key] ?? this.fed) >= this.backAt - RATE) || (this.hold.maybe && this.maybe?.has(key)))) { this.wrongAt[key] ??= this.fed; this.wasWrong.add(key); return { ...w, status: 'current', heard: '' } }
         if (w.status === 'wrong') { this.wrongAt[key] ??= this.fed; this.wasWrong.add(key); if (this.fixed.has(key)) return { ...w, status: 'correct', heard: '', corrected: true, slip: this.slips.get(key) } }
         else if (w.status === 'correct' && this.wasWrong.has(key)) {
           // marked wrong, with something heard, before his last pause, and heard right after it: he fixed a real slip

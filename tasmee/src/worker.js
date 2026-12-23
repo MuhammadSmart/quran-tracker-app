@@ -21,7 +21,7 @@ async function handle(m) {
       postMessage({ type: "loaded", version: tasmee.version, kernels: tasmee.kernels });
       break;
     case "open": {
-      const c = m.follow ? new Follower(tasmee, m.sura, m.first, m.last) : tasmee.checker(m.sura, m.first, m.last);
+      const c = m.follow ? new Follower(tasmee, m.sura, m.first, m.last, m.follow === 'fast' ? { unsure: false, maybe: false } : undefined) : tasmee.checker(m.sura, m.first, m.last);
       checkers.set(m.id, c);
       state(m.id, c, true);
       break;
