@@ -31,6 +31,9 @@ export class Follower {
   constructor(tasmee, sura, first = 1, last = 0, hold = Follower.hold) {
     Object.assign(this, { tasmee, sura, first, last, hold })
     this.c = tasmee.checker(sura, first, last)
+    this.r = tasmee.recognizer() // what he says, as text: where he went back to (an earlier ayah's start heard again)
+    this.said = ''; this.part = ''; this.letters = 0; this.seen = new Set()
+    this._heads = null
     this.from = first
     this.frozen = new Map() // ayah number -> words, for ayat before this.from
     this.ring = new Float32Array(KEEP); this.fill = 0
@@ -60,11 +63,19 @@ export class Follower {
     this.fed += x.length
     const was = this.fed - x.length - this.backAt < UNSURE
     let changed = this.c.feed(x)
+    for (const ev of this.r.feed(x)) {
+      const h = skel(this.tasmee.readable(ev.text))
+      if (ev.kind === 'partial') this.part = h
+      else if (ev.kind === 'final') { this.said = (this.said + h).slice(-120); this.letters += h.length; this.part = '' }
+    }
+    this._heardStart()
     if (changed) {
       this.view = null
       const cur = this._cursor()
       if (cur >= 0 && cur < this.cursor) this.backAt = this.fed
       if (cur >= 0 && cur !== this.cursor) { this.movedAt = this.fed; this.hist.push([this.fed, cur]); if (this.hist.length > 200) this.hist.shift() }
+      // he finished an ayah: if he says it again right away (to fix or to remember), the repeat starts about here
+      if (cur >= 0 && this.cursor >= 0 && Math.floor(cur / 1000) > Math.floor(this.cursor / 1000)) this._start(this.fed - x.length - 1.5 * RATE, cur)
       if (cur >= 0) this.cursor = cur
       this._look()
     }
@@ -85,7 +96,37 @@ export class Follower {
     return -1
   }
   hear(p, final = true) { const ch = this.c.hear(p, final); this.view = null; return ch }
-  free() { this.c.free() }
+  free() { this.c.free(); this.r.free() }
+
+  // The start of an ayah he already passed, heard again: try him there (one probe, for that ayah only).
+  _heardStart() {
+    if (!this._heads) { // each ayah's opening words, enough to tell it from the other ayat (look-alikes share their first words)
+      const all = this.ayahs.map((y) => y.words.map((w) => skel(w.expected)))
+      this._heads = {}
+      this.ayahs.forEach((y, i) => {
+        let p = ''
+        for (const w of all[i]) {
+          p += w
+          if (p.length >= 7 && !all.some((o, j) => j !== i && o.join('').startsWith(p))) { this._heads[y.number] = p; break }
+        }
+      })
+    }
+    const tail = (this.said + this.part).slice(-60), base = this.letters + this.part.length - tail.length
+    const cur = this.c.ayahs[this.c.currentAyah]?.number ?? this.from
+    let best = null
+    for (const y of this.ayahs) {
+      if (y.number > cur) break
+      const p = this._heads[y.number]
+      if (!p) continue
+      const at = tail.lastIndexOf(p)
+      if (at >= 0 && (!best || at > best.at)) best = { n: y.number, at }
+    }
+    if (!best) return
+    const key = `${best.n}:${base + best.at}`
+    if (this.seen.has(key)) return
+    this.seen.add(key)
+    this._start(this.fed - 3 * RATE, undefined, best.n) // where he was when this stretch began
+  }
 
   // The session: earlier ayat as they stood when he went back, then the current checker's, with corrections kept.
   get ayahs() {
@@ -162,7 +203,7 @@ export class Follower {
 
   // He went back and the checker didn't follow (it ignores a repeat, or marks the words after it wrong): a trial
   // checker at an ayah start hears the last seconds; if it hears that start said right, with nothing wrong, follow.
-  _start(at) { this.starts.push({ at, tries: 0 }); if (this.starts.length > 3) this.starts.shift() }
+  _start(at, was, n) { this.starts.push({ at, was, n, tries: 0 }); if (this.starts.length > 5) this.starts.shift() }
 
   _probeAll() {
     if (this.fed - this.spokeAt > RATE / 2) return false
@@ -173,21 +214,20 @@ export class Follower {
     }
     for (const y of this.ayahs) if (y.number < this.from && y.words.some((w) => w.status === 'wrong')) old.push(y.number)
     const cur = this.c.ayahs[this.c.currentAyah]?.number ?? this.from
-    const stuck = this.fed - this.movedAt >= STUCK && old.some((n) => n >= cur - 1)
+    const stuck = this.fed - this.movedAt >= STUCK && old.some((n) => n >= cur - 1) // he speaks and the place doesn't move
     if (fresh.length && !this.hadFresh) { // wrong marks began: he may have gone back just before them
       const t0 = Math.min(...Object.values(this.wrongAt).filter((v) => this.fed - v <= FRESH))
       this._start(t0 - 2 * RATE)
     }
     this.hadFresh = fresh.length > 0
-    if (!fresh.length && !stuck) return false
-    const lo = Math.max(this.first, cur - 1)
-    const cand = [...new Set([...old.filter((n) => n >= lo && n <= cur), cur, cur - 1])].filter((n) => n >= this.first && n <= cur).sort((a, b) => b - a)
+    const cand = [cur, cur - 1].filter((n) => n >= this.first)
     for (const st of this.starts) {
-      if (st.tries >= 2 || this.fed - st.at < (st.tries ? 4.5 : 2.5) * RATE || this.fed - st.at > KEEP) continue
+      if (!st.n && !fresh.length && !stuck) continue // a heard ayah start is tried as it comes; the rest only on a sign
+      if (st.tries >= (st.n ? 3 : 2) || this.fed - st.at < (2.5 + 1.5 * st.tries) * RATE || this.fed - st.at > KEEP) continue
       st.tries++
       // only words he had already passed when this stretch began can be a going back
-      const was = this.hist.findLast(([t]) => t <= st.at)?.[1] ?? -1
-      for (const n of cand) {
+      const was = st.was ?? this.hist.findLast(([t]) => t <= st.at)?.[1] ?? -1 // an ayah's end: he had finished it
+      for (const n of st.n ? [st.n] : cand) {
         const k = this._probe(n, this.fed - st.at)
         if (k && was >= n * 1000 + k) { this._found = null; this.starts = []; this._restart(n, this.fed - st.at, st.at); return true }
       }
@@ -201,7 +241,7 @@ export class Follower {
     const y = c.ayahs.find((z) => z.number === n), ok = (w) => w && (w.status === 'correct' || w.status === 'harakat')
     let k = 0
     while (ok(y?.words[k])) k++
-    const res = k >= Math.min(3, y?.words.length ?? 3) && !c.ayahs.some((z) => z.words.some((w) => w.status === 'wrong'))
+    const res = k >= Math.min(3, y?.words.length ?? 3) && !y.words.some((w) => w.status === 'wrong') // a slip further on is his to be told
     c.free()
     return res ? k : 0 // how many words from the ayah's start it heard right
   }
