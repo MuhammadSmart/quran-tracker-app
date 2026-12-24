@@ -52,7 +52,7 @@ export class Follower {
     this.starts = [] // where he may have gone back from: after a pause, or where wrong marks began; each tried twice
   }
 
-  get done() { return this.c.done }
+  get done() { return !this.keepOpen && this.c.done }
   get error() { return this.c.error }
   get level() { return this.c.level }
   get currentAyah() { const n = this.c.ayahs[this.c.currentAyah]?.number; return Math.max(0, this.ayahs.findIndex((y) => y.number === n)) }
@@ -140,10 +140,13 @@ export class Follower {
         const sb = this.skipBefore
         if (sb && y.number === sb.n && k < sb.j && before && (w.status === 'wrong' || w.status === 'pending')) return before[k] // said before the replay
         const key = `${y.number}:${w.index}`
+        if (w.status === 'correct' || w.status === 'harakat') (this.okEver ??= new Set()).add(key)
+        // said right before he went back, then passed over on the way to a red word further on: still said
+        if (w.status === 'wrong' && !w.heard && this.okEver?.has(key) && this.restarts) return { ...w, status: 'correct' }
         // his place just moved back: a fresh wrong mark may be the going back, so it waits a moment
         if (w.status === 'wrong' && w.heard && !this.fixed.has(key) && this.fed - (this.restartAt ?? -Infinity) > RATE && !this.replayWrong?.has(key)) (this.saidWrong ??= {})[key] ??= [this.fed, w.heard] // not from a replay
         if (w.status !== 'wrong') this.replayWrong?.delete(key)
-        if (w.status === 'wrong' && !this.fixed.has(key) && ((this.hold.unsure && this.fed - this.backAt < UNSURE && (this.wrongAt[key] ?? this.fed) >= this.backAt - RATE) || (this.hold.maybe && this.maybe?.has(key)))) { this.wrongAt[key] ??= this.fed; this.wasWrong.add(key); return { ...w, status: 'current', heard: '' } }
+        if (w.status === 'wrong' && !this.fixed.has(key) && ((this.hold.unsure && this.fed - this.backAt < UNSURE && (this.wrongAt[key] ?? this.fed) >= this.backAt - RATE) || (this.hold.maybe && this.maybe?.has(key) && this.fed - (this.wrongAt[key] ?? this.fed) < UNSURE))) { this.wrongAt[key] ??= this.fed; this.wasWrong.add(key); return { ...w, status: 'current', heard: '' } }
         if (w.status === 'wrong') { this.wrongAt[key] ??= this.fed; this.wasWrong.add(key); if (this.fixed.has(key)) return { ...w, status: 'correct', heard: '', corrected: true, slip: this.slips.get(key) } }
         else if (w.status === 'correct' && this.wasWrong.has(key)) {
           // marked wrong, with something heard, before his last pause, and heard right after it: he fixed a real slip

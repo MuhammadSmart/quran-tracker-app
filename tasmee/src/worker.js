@@ -22,6 +22,7 @@ async function handle(m) {
       break;
     case "open": {
       const c = m.follow ? new Follower(tasmee, m.sura, m.first, m.last, m.follow === 'fast' ? { unsure: false, maybe: false } : undefined) : tasmee.checker(m.sura, m.first, m.last);
+      if (m.keepOpen) c.keepOpen = true; // the app ends the passage itself (red words left at the end)
       checkers.set(m.id, c);
       state(m.id, c, true);
       break;

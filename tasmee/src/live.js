@@ -75,7 +75,7 @@ export class LiveChecker {
       this._worker.postMessage({ type: "load", options: files });
       this.engine = await this._reply("loaded");
     }
-    this._worker.postMessage({ type: "open", id: this._id, sura: o.sura, first: o.first ?? 1, last: o.last ?? 0, follow: o.follow });
+    this._worker.postMessage({ type: "open", id: this._id, sura: o.sura, first: o.first ?? 1, last: o.last ?? 0, follow: o.follow, keepOpen: o.keepOpen });
     await this._reply("state");
     this._worker.removeEventListener("error", crashed);
   }
