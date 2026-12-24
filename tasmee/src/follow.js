@@ -140,9 +140,9 @@ export class Follower {
         const sb = this.skipBefore
         if (sb && y.number === sb.n && k < sb.j && before && (w.status === 'wrong' || w.status === 'pending')) return before[k] // said before the replay
         const key = `${y.number}:${w.index}`
-        if (w.status === 'correct' || w.status === 'harakat') (this.okEver ??= new Set()).add(key)
-        // said right before he went back, then passed over on the way to a red word further on: still said
-        if (w.status === 'wrong' && !w.heard && this.okEver?.has(key) && this.restarts) return { ...w, status: 'correct' }
+        if (w.status === 'correct' || w.status === 'harakat') { (this.okEver ??= new Map()).has(key) || this.okEver.set(key, this.fed) }
+        // said right before he went back (and not taken back), now passed over or not reached again: still said
+        if ((w.status === 'pending' || (w.status === 'wrong' && !w.heard)) && this.okEver?.has(key) && this.restarts) return { ...w, status: 'correct' }
         // his place just moved back: a fresh wrong mark may be the going back, so it waits a moment
         if (w.status === 'wrong' && w.heard && !this.fixed.has(key) && this.fed - (this.restartAt ?? -Infinity) > RATE && !this.replayWrong?.has(key)) (this.saidWrong ??= {})[key] ??= [this.fed, w.heard] // not from a replay
         if (w.status !== 'wrong') this.replayWrong?.delete(key)
@@ -258,6 +258,8 @@ export class Follower {
       else if (y.number >= n && this.saidWrong?.[key] && this.saidWrong[key][0] >= Math.min(back, this.fed - len) - 0.2 * RATE) delete this.saidWrong[key] // the going back itself
     }
     this.restartAt = this.fed
+    // words credited from the stretch he is now going back over (a look-alike repeat read as the next ayah) were never said
+    for (const [key, t] of this.okEver ?? []) if (+key.split(':')[0] >= n && t >= back - 0.5 * RATE) this.okEver.delete(key)
     this.prev = new Map(this.ayahs.map((y) => [y.number, y.words]))
     for (const y of this.ayahs) if (y.number < n) this.frozen.set(y.number, y.words)
     for (const k of [...this.frozen.keys()]) if (k >= n) this.frozen.delete(k)
