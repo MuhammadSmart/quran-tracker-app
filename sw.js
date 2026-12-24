@@ -1,7 +1,7 @@
 // Opens offline: the page comes from the network when there is one, else from the cache; other files come from
 // the cache first. Only this app's own files are cached (never Google or Anthropic calls).
 // A new version is picked up on the next open, with no reinstall; a page already open keeps running as it is.
-const CACHE = 'tasmee-v6'
+const CACHE = 'tasmee-v7'
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
