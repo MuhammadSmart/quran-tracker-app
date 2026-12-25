@@ -77,13 +77,18 @@ export class Follower {
     this.fed += x.length
     const was = this.fed - x.length - this.backAt < UNSURE
     let changed = this.c.feed(x)
+    let spoke = false // the recognizer heard something in this audio
     for (const ev of this.r.feed(x)) {
       const h = skel(this.tasmee.readable(ev.text))
-      if (ev.kind === 'partial') this.part = h
-      else if (ev.kind === 'final') { this.said = (this.said + h).slice(-120); this.letters += h.length; this.part = '' }
+      if (ev.kind === 'partial') { this.part = h; spoke = true }
+      else if (ev.kind === 'final') { this.said = (this.said + h).slice(-120); this.letters += h.length; this.part = ''; spoke = true }
     }
     this._heardStart()
-    if (this.c.level?.speech && this._resume()) changed = true // he went back to a red word: judge him there
+    // The engine stops hearing once every ayah of the passage is complete (its level then reads 0 for good), so its
+    // level is no sign that he stopped: the recognizer is. A going back is followed whenever the recognizer hears him,
+    // including after the last ayah was reported with red words (his report, Dec 25 2026: nothing he re-read could
+    // fix them, because the checker was done and the resume never ran).
+    if (spoke && this._resume()) changed = true
     if (changed) {
       this.view = null
       const cur = this._cursor()
