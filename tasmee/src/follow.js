@@ -50,6 +50,8 @@ export class Follower {
     this.slips = new Map() // word key -> what was heard: marked wrong before he went back, so a real slip
     this.hist = [] // [samples fed, checker place] as it moved
     this.starts = [] // where he may have gone back from: after a pause, or where wrong marks began; each tried twice
+    this.started = false // two words of the passage have been heard right
+    this.ended = false
   }
 
   get done() { return !this.keepOpen && this.c.done }
@@ -88,7 +90,7 @@ export class Follower {
     return changed
   }
 
-  end() { const ch = this.c.end(); this.backAt = -Infinity; this.view = null; return ch }
+  end() { const ch = this.c.end(); this.backAt = -Infinity; this.view = null; this.ended = true; return ch }
 
   _cursor() {
     let k = 0
@@ -132,6 +134,8 @@ export class Follower {
   get ayahs() {
     if (this.view) return this.view
     const now = this.c.ayahs, out = []
+    // two, not one: the basmala itself holds a word of some openings («بِٱسْمِ», «ٱلرَّحْمَٰنُ»)
+    this.started ||= now.flatMap((y) => y.words).filter((w) => w.status === 'correct' || w.status === 'harakat').length >= 2
     for (const [n, words] of [...this.frozen].sort((a, b) => a[0] - b[0])) out.push({ number: n, complete: true, words })
     for (const y of now) {
       const before = this.prev.get(y.number)
@@ -140,6 +144,9 @@ export class Follower {
         const sb = this.skipBefore
         if (sb && y.number === sb.n && k < sb.j && before && (w.status === 'wrong' || w.status === 'pending')) return before[k] // said before the replay
         const key = `${y.number}:${w.index}`
+        // Until then, what is heard may be the isti'adha or basmala before the passage: the engine grades them
+        // against the first words while they are unfinished. Nothing is marked yet; end() shows what stands.
+        if (w.status === 'wrong' && !this.started && !this.ended) return { ...w, status: 'current', heard: '' }
         if (w.status === 'correct' || w.status === 'harakat') { (this.okEver ??= new Map()).has(key) || this.okEver.set(key, this.fed) }
         // said right before he went back (and not taken back), now passed over or not reached again: still said
         if ((w.status === 'pending' || (w.status === 'wrong' && !w.heard)) && this.okEver?.has(key) && this.restarts) return { ...w, status: 'correct' }
@@ -174,6 +181,7 @@ export class Follower {
   _look() {
     this.maybe = new Set()
     const ay = this.ayahs // what is shown (earlier ayat included); the run itself is read from the checker as it is
+    if (!this.started) return // nothing to go back to yet
     let run = []
     for (const y of this.c.ayahs) for (const w of y.words) {
       const key = `${y.number}:${w.index}`
