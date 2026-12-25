@@ -1,7 +1,7 @@
 Mushaf page fonts (QCF v2: one font per page of the Madinah mushaf, 1421 AH print; QPC2BSML: surah names and basmala)
 by the King Fahd Glorious Qur'an Printing Complex, Madinah (qurancomplex.gov.sa). Not made by this app and not changed here.
 
-Where the files come from: pages 562-581 of juz 29 and QPC2BSML.ttf, copied unchanged from
+Where the files come from: pages 1-604 and QPC2BSML.ttf, copied unchanged from
 github.com/zonetecde/mushaf-layout (fonts/QPC2, commit d826d1b, 7 Dec 2026), which took them from Quran.com.
 The page fonts there are the Complex's TrueType fonts repacked as WOFF2.
 

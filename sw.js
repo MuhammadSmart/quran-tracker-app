@@ -1,7 +1,8 @@
 // Opens offline: the page comes from the network when there is one, else from the cache; other files come from
 // the cache first. Only this app's own files are cached (never Google or Anthropic calls).
 // A new version is picked up on the next open, with no reinstall; a page already open keeps running as it is.
-const CACHE = 'tasmee-v15'
+const CACHE = 'tasmee-v16'
+const FONTS = 'tasmee-fonts' // the mushaf page fonts, saved as each page is first opened; kept across versions
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -22,7 +23,7 @@ self.addEventListener('install', (e) => {
 })
 
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
-  for (const k of await caches.keys()) if (k !== CACHE && !k.startsWith('tasmee-model')) await caches.delete(k) // the model is kept
+  for (const k of await caches.keys()) if (k !== CACHE && k !== FONTS && !k.startsWith('tasmee-model')) await caches.delete(k) // the model and page fonts are kept
   await self.clients.claim()
 })()))
 
@@ -38,7 +39,7 @@ self.addEventListener('fetch', (e) => {
     return
   }
   e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)) }
+    if (res.ok) { const copy = res.clone(); caches.open(req.url.includes('/fonts/qcf2/') ? FONTS : CACHE).then((c) => c.put(req, copy)) }
     return res
   })))
 })
