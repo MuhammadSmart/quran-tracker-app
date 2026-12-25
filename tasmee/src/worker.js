@@ -5,6 +5,15 @@ import { Follower } from "./follow.js"; // added: follows the reciter back to an
 
 let tasmee = null;
 const checkers = new Map();
+let spansUrl = null; // word_spans.json, as the follower needs it to resume at a word he went back to
+let spansTable = null;
+
+async function spans() {
+  if (!spansTable && spansUrl) {
+    try { spansTable = await (await fetch(spansUrl)).json() } catch { spansTable = null } // no table: restart at the ayah only
+  }
+  return spansTable
+}
 
 function state(id, c, changed) {
   const { level, speech } = c.level;
@@ -18,10 +27,12 @@ async function handle(m) {
   switch (m.type) {
     case "load":
       tasmee = await Tasmee.load(m.options);
+      spansUrl = m.options?.files?.spans ?? null;
       postMessage({ type: "loaded", version: tasmee.version, kernels: tasmee.kernels });
       break;
     case "open": {
-      const c = m.follow ? new Follower(tasmee, m.sura, m.first, m.last, m.follow === 'fast' ? { unsure: false, maybe: false } : undefined) : tasmee.checker(m.sura, m.first, m.last);
+      const table = m.follow ? await spans() : null;
+      const c = m.follow ? new Follower(tasmee, m.sura, m.first, m.last, m.follow === 'fast' ? { unsure: false, maybe: false } : undefined, table) : tasmee.checker(m.sura, m.first, m.last);
       if (m.keepOpen) c.keepOpen = true; // the app ends the passage itself (red words left at the end)
       checkers.set(m.id, c);
       state(m.id, c, true);
