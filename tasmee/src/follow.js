@@ -143,6 +143,29 @@ export class Follower {
     this._start(this.fed - 3 * RATE, undefined, best.n) // where he was when this stretch began
   }
 
+  // How far his own words reach ahead of the checker's place: the recognizer's open take, walked word by word from
+  // where the checker is. Display only. The engine judges a word after it has heard it, so without this the page can
+  // only move when a verdict lands; with it the words he has just said are shown as being heard (his ask, Dec 25
+  // 2026: the ayat appear slower than he recites).
+  reached() {
+    const text = skel(this.part)
+    if (text.length < 2) return -1
+    const words = this.c.ayahs.flatMap((y) => y.words)
+    let cur = words.findIndex((w) => w.status === 'current')
+    if (cur < 0) return -1
+    let at = 0, x = cur
+    while (x < words.length && at < text.length) {
+      const want = skel(words[x].expected)
+      let got = 0
+      while (got < want.length && at + got < text.length && text[at + got] === want[got]) got++
+      if (got < Math.min(2, want.length)) break // not this word: that is as far as he has been heard
+      at += got
+      x++
+      if (got < want.length) break // half a word: he is saying it now
+    }
+    return x - 1
+  }
+
   // The session: earlier ayat as they stood when he went back, then the current checker's, with corrections kept.
   get ayahs() {
     if (this.view) return this.view
@@ -150,6 +173,8 @@ export class Follower {
     // two, not one: the basmala itself holds a word of some openings («بِٱسْمِ», «ٱلرَّحْمَٰنُ»)
     this.started ||= now.flatMap((y) => y.words).filter((w) => w.status === 'correct' || w.status === 'harakat').length >= 2
     for (const [n, words] of [...this.frozen].sort((a, b) => a[0] - b[0])) out.push({ number: n, complete: true, words })
+    const reached = this.reached()
+    let flat = -1 // the word's place in the session, counted over every word of it, in order
     for (const y of now) {
       const before = this.prev.get(y.number)
       const words = y.words.map((w, k) => {
@@ -179,6 +204,12 @@ export class Follower {
         else if (w.status !== 'harakat') delete this.wrongAt[key]
         return this.fixed.has(key) ? { ...w, status: w.status === 'harakat' ? 'harakat' : 'correct', corrected: true, slip: this.slips.get(key) } : w
       })
+      // Words his own speech has already reached, that the engine has not judged yet: shown as being heard, so the
+      // page keeps up with his voice instead of standing still until a verdict lands. Never a judged word.
+      for (let k = 0; k < words.length; k++) {
+        flat++
+        if (flat <= reached && words[k].status === 'pending') words[k] = { ...words[k], status: 'current' }
+      }
       if (!this.frozen.has(y.number) || y.number >= this.from) out.push({ ...y, words })
     }
     return (this.view = out.filter((y, i, a) => a.findIndex((z) => z.number === y.number) === i).sort((a, b) => a.number - b.number))
