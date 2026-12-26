@@ -312,11 +312,14 @@ export class Follower {
   // The words behind his place still marked wrong, earliest first: what he may be going back to say again.
   _reds() {
     const cur = this.cursor >= 0 ? this.cursor : this._cursor()
+    const all = this.c.ayahs.flatMap((y) => y.words.map((w) => y.number * 1000 + w.index))
+    const flat = (p) => all.filter((v) => v < p).length
     const out = []
     for (const y of this.c.ayahs) for (const w of y.words) {
       const key = `${y.number}:${w.index}`
       if (w.status !== 'wrong' || this.fixed.has(key)) continue
-      if (y.number * 1000 + w.index >= cur || cur - (y.number * 1000 + w.index) > NEAR) continue
+      // NEAR counts words: an ayah and a word are packed in one number, so the two are turned into word places first
+      if (y.number * 1000 + w.index >= cur || flat(cur) - flat(y.number * 1000 + w.index) > NEAR) continue
       out.push({ n: y.number, j: w.index, key })
     }
     return out
