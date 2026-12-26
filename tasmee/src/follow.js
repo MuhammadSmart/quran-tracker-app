@@ -33,6 +33,27 @@ function prefixIn(heard, text) {
 // The first 4+ letters of text found in heard.
 const prefixIn4 = (heard, text) => text.length >= 4 && heard.includes(text.slice(0, 4))
 
+// A breath: a run of near-silence this long is a pause the engine cuts its take at, and a word that straddles the cut
+// comes back red although he said it. (Measured Dec 26 2026: 4 of 4 such reds on real recitation were the cut's.)
+const BREATH = Math.round(0.15 * RATE) // samples
+const BREATH_LEVEL = 0.12 // of the loud level of what is around it
+const AFTER_BREATH = 1.5 * RATE // a red word this soon after a breath may be the cut's, not his
+
+// Which red words a second listen may clear: only those a breath can explain, and only when the ayah heard again with
+// the breaths taken out came out wholly clean. reds: [{key, at}] (at: the sample count when the mark appeared);
+// silences: [{at, len}] in the same sample counts; clean: true when the re-heard ayah had no wrong word at all.
+export function clearsFromRehear({ reds, silences, clean }) {
+  if (!clean) return []
+  const out = []
+  for (const r of reds) {
+    for (const b of silences) {
+      const end = b.at + b.len
+      if (r.at >= end - 0.1 * RATE && r.at - end <= AFTER_BREATH) { out.push(r.key); break }
+    }
+  }
+  return out
+}
+
 export class Follower {
   static hold = { unsure: true, maybe: true } // fresh wrong marks wait while he may be going back
   // hold: whether fresh wrong marks wait while he may be going back. The app turns both off, so «قف» on a real
@@ -74,6 +95,7 @@ export class Follower {
   feed(audio) {
     const x = audio instanceof Float32Array ? audio : Float32Array.from(audio, (v) => (audio instanceof Int16Array ? v / 32768 : v))
     this._keep(x)
+    this._breaths(x)
     this.fed += x.length
     const was = this.fed - x.length - this.backAt < UNSURE
     let changed = this.c.feed(x)
@@ -104,6 +126,7 @@ export class Follower {
       this.spokeAt = this.fed
     }
     if (this._probeAll()) changed = true
+    if (this._rehear()) changed = true
     if (was && this.fed - this.backAt >= UNSURE) { this.view = null; changed = true } // held marks show now
     return changed
   }
@@ -218,6 +241,64 @@ export class Follower {
       if (!this.frozen.has(y.number) || y.number >= this.from) out.push({ ...y, words })
     }
     return (this.view = out.filter((y, i, a) => a.findIndex((z) => z.number === y.number) === i).sort((a, b) => a.number - b.number))
+  }
+
+  // Long runs of near-silence in what he said, kept with where they ended (in samples fed).
+  _breaths(x) {
+    if (!this.sils) { this.sils = []; this.quiet = 0; this.loud = 1e-3 }
+    const N = 160 // 10 ms
+    for (let i = 0; i + N <= x.length; i += N) {
+      let s = 0
+      for (let k = 0; k < N; k++) s += x[i + k] * x[i + k]
+      const rms = Math.sqrt(s / N), at = this.fed + i
+      if (rms > this.loud) this.loud = this.loud * 0.995 + rms * 0.005 // a slow ceiling of the loud level
+      if (rms < this.loud * BREATH_LEVEL) {
+        this.quiet += N
+        if (this.quiet === BREATH) this.sils.push({ at: at - BREATH + N, len: BREATH })
+        else if (this.quiet > BREATH) this.sils[this.sils.length - 1].len = this.quiet
+      } else this.quiet = 0
+      if (this.sils.length > 8) this.sils.shift()
+    }
+  }
+
+  // A second listen, for a red word a breath can explain: the ayah heard again with its breaths taken out. Nothing is
+  // cleared unless that pass finds the whole ayah clean, so a real slip (which stays red however it is cut) is kept.
+  _rehear() {
+    if (!this.sils?.length) return false
+    const reds = this._reds().map((r) => ({ key: r.key, at: this.wrongAt[r.key] ?? -Infinity, n: r.n }))
+    const near = reds.filter((r) => this.sils.some((b) => r.at >= b.at + b.len - 0.1 * RATE && r.at - (b.at + b.len) <= AFTER_BREATH))
+    if (!near.length) return false
+    const b = this.sils.filter((v) => near.some((r) => r.at >= v.at + v.len - 0.1 * RATE && r.at - (v.at + v.len) <= AFTER_BREATH)).at(-1)
+    if ((this.reheard ??= new Set()).has(b.at)) return false
+    this.reheard.add(b.at)
+    const n = near.find((r) => this.c.ayahs.some((y) => y.number === r.n))?.n ?? this.c.ayahs[this.c.currentAyah]?.number ?? this.from
+    // the audio from a little before the breath to now, with every breath in it taken out
+    const start = Math.max(0, this.fill - Math.min(this.fill, this.fed - (b.at - 2 * RATE)))
+    const audio = this.ring.slice(start, this.fill)
+    const keep = []
+    let last = 0
+    for (const v of this.sils) {
+      const from = v.at - (this.fed - this.fill) - start, to = from + v.len
+      if (from > last && from < audio.length) { keep.push(audio.subarray(last, Math.min(from, audio.length))); last = Math.max(last, Math.min(to, audio.length)) }
+    }
+    keep.push(audio.subarray(last))
+    const total = keep.reduce((s, a) => s + a.length, 0)
+    if (total < 0.4 * RATE) return false
+    const trimmed = new Float32Array(total)
+    let o = 0
+    for (const a of keep) { trimmed.set(a, o); o += a.length }
+    const c = this.tasmee.checker(this.sura, n, this.last)
+    for (let i = 0; i < trimmed.length; i += 1600) c.feed(trimmed.subarray(i, i + 1600))
+    c.feed(new Float32Array(9600)) // the take closes: the last words are judged
+    c.end()
+    const y = c.ayahs.find((v) => v.number === n)
+    const clean = !!y && !y.words.some((w) => w.status === 'wrong')
+    c.free()
+    const clear = clearsFromRehear({ reds: near, silences: this.sils, clean })
+    if (!clear.length) return false
+    for (const key of clear) { this.fixed.add(key); this.wrongAt && delete this.wrongAt[key] }
+    this.view = null
+    return true
   }
 
   _keep(x) {
@@ -405,3 +486,4 @@ export class Follower {
     return true
   }
 }
+
