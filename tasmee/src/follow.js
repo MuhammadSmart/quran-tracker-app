@@ -213,8 +213,12 @@ export class Follower {
         if (sb && y.number === sb.n && k < sb.j && before && before[k]) return before[k]
         const key = `${y.number}:${w.index}`
         // Until then, what is heard may be the isti'adha or basmala before the passage: the engine grades them
-        // against the first words while they are unfinished. Nothing is marked yet; end() shows what stands.
-        if (w.status === 'wrong' && !this.started && !this.ended) return { ...w, status: 'current', heard: '' }
+        // against the first words while they are unfinished. That is not his mistake, so nothing is marked, nothing
+        // is drawn, and it does not come back red once he starts (his report, Dec 26 2026: seven words of 2:1-5 stood
+        // revealed before he had recited a letter). It is remembered by the text the engine thought it heard, so a
+        // later mark on the same word with different words heard is still his and still shows.
+        if (w.status === 'wrong' && !this.started && !this.ended) { (this.preStart ??= new Map()).set(key, w.heard ?? ''); return { ...w, status: 'pending', heard: '' } }
+        if (w.status === 'wrong' && this.preStart?.get(key) === (w.heard ?? '')) return { ...w, status: 'pending', heard: '' }
         if (w.status === 'correct' || w.status === 'harakat') { (this.okEver ??= new Map()).has(key) || this.okEver.set(key, this.fed) }
         // said right before he went back (and not taken back), now passed over or not reached again: still said
         if ((w.status === 'pending' || (w.status === 'wrong' && !w.heard)) && this.okEver?.has(key) && this.restarts) return { ...w, status: 'correct' }
