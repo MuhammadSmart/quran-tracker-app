@@ -111,6 +111,7 @@ export class Follower {
     // including after the last ayah was reported with red words (his report, Dec 25 2026: nothing he re-read could
     // fix them, because the checker was done and the resume never ran).
     if (spoke && this._resume()) changed = true
+    if (this._confirm()) changed = true
     if (changed) {
       this.view = null
       const cur = this._cursor()
@@ -131,7 +132,7 @@ export class Follower {
     return changed
   }
 
-  end() { const ch = this.c.end(); this.backAt = -Infinity; this.view = null; this.ended = true; return ch }
+  end() { const ch = this.c.end(); this._confirm(); this.backAt = -Infinity; this.view = null; this.ended = true; return ch }
 
   _cursor() {
     let k = 0
@@ -245,6 +246,25 @@ export class Follower {
       if (!this.frozen.has(y.number) || y.number >= this.from) out.push({ ...y, words })
     }
     return (this.view = out.filter((y, i, a) => a.findIndex((z) => z.number === y.number) === i).sort((a, b) => a.number - b.number))
+  }
+
+  // A red word that his own words, as the recognizer wrote them, hold in place, together with the word before or after
+  // it, was read right: the checker lost its place (false reds on the long ayat of al-Baqarah). The pair must be long
+  // enough to mean something and stand only once in the passage, so a slip is never cleared by a look-alike elsewhere.
+  _confirm() {
+    const words = this.c.ayahs.flatMap((y) => y.words.map((w) => ({ key: `${y.number}:${w.index}`, status: w.status, s: skel(w.expected) })))
+    const red = (w) => w.status === 'wrong' && !this.fixed.has(w.key)
+    if (!words.some(red)) return false
+    const heard = skel(this.said + this.part), all = words.map((w) => w.s).join('')
+    let changed = false
+    words.forEach((w, i) => {
+      if (!red(w)) return
+      const pairs = [words[i - 1] && words[i - 1].s + w.s, words[i + 1] && w.s + words[i + 1].s]
+      if (!pairs.some((p) => p && p.length >= 6 && heard.includes(p) && all.indexOf(p) === all.lastIndexOf(p))) return
+      this.fixed.add(w.key); delete this.wrongAt[w.key]; changed = true
+    })
+    if (changed) this.view = null
+    return changed
   }
 
   // Long runs of near-silence in what he said, kept with where they ended (in samples fed).
