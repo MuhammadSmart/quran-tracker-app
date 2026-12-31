@@ -2,7 +2,7 @@
 // the cache first. Only this app's own files are cached (never Google or Anthropic calls).
 // The listening engine is cached too, so recitation works offline, but the network comes first for it.
 // A new version is picked up on the next open, with no reinstall; a page already open keeps running as it is.
-const CACHE = 'tasmee-v26'
+const CACHE = 'tasmee-v27'
 const FONTS = 'tasmee-fonts' // the mushaf page fonts, saved as each page is first opened; kept across versions
 // The model (tasmee/model.tsm) is not here: lib/tasmee.js keeps it after the first recitation.
 const ENGINE = ['tasmee.wasm', 'tasmee-nosimd.wasm', 'word_spans.json', ...['live', 'mic', 'mic-worklet', 'worker', 'tasmee', 'follow', 'resample'].map((f) => `src/${f}.js`)]
